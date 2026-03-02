@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Anna Bērziņa",
+    "phone": "+371 26123456",
+    "ok": true
+  },
+  {
+    "name": "Jānis Kalniņš",
+    "phone": "+371 29876543",
+    "ok": false
+  },
+  {
+    "name": "Alice",
+    "phone": "555",
+    "ok": true
+  },
+  {
+    "name": "Kārlis Bērziņš",
+    "phone": "+371 26987654",
+    "ok": true
+  }
+]

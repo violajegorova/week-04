@@ -1,12 +1,53 @@
 import os, sys
+from pathlib import Path
 
 # allow importing storage.py
-script_dir = os.path.dirname(os.path.abspath(__file__))
+script_dir = Path(__file__).parent
 if script_dir not in sys.path:
     sys.path.insert(0, script_dir)
 
-from storage import load_list, save_list, load_prices, save_prices, get_price, set_price    
+from storage import load_list, save_list, set_active_list, get_active_list, list_all_lists, get_price, set_price    
 from utils import calc_line_total, calc_grand_total, count_units    
+
+USAGE = """
+
+Lietošana:
+  python shop.py [--list <saraksts>] <komanda> [argumenti]
+
+Globālie parametri:
+  --list, -l <saraksts>   Izvēlas konkrētu sarakstu (piem., 'maja', 'birojs').
+                          'default' izmanto shopping_list.json.
+    --<saraksts>            Īsā forma saraksta izvēlei (piem., --majas).
+
+Komandas:
+  add <nosaukums> <daudzums|x<daudzums>> [cena]
+      Ja cena nav norādīta, to ņem no datubāzes vai palūdz interaktīvi.
+
+  list
+      Parāda aktīvā saraksta preces, rindas kopsummas un kopējo summu.
+
+  total
+      Parāda kopējo summu un vienību skaitu aktīvajā sarakstā.
+
+  clear
+      Notīra aktīvo sarakstu.
+
+  lists
+      Parāda pieejamo sarakstu nosaukumus (default, ...).
+
+  select
+      Interaktīvi izvēlas sarakstu (vai izveido jaunu šai palaišanai).
+
+  export
+      Eksportē aktīvo sarakstu uz teksta failu 'export_<saraksts>.txt'
+      SMS/WhatsApp formātā ar kopējo summu.
+
+Piemēri:
+  python shop.py --list maja add Piens 2 1.50
+  python shop.py -l birojs list
+  python shop.py select
+  python shop.py --list maja export
+"""
 
 def _prompt_price_from_user(name: str, prompt_text: str = None) -> float:
     """
@@ -26,6 +67,26 @@ def _prompt_price_from_user(name: str, prompt_text: str = None) -> float:
                 print("Cena jābūt pozitīvam skaitlim.")
         except ValueError:
             print("Nederīga cena. Lūdzu ievadiet skaitli.")
+
+def _choose_list_interactively():
+    lists = list_all_lists()
+    if lists:
+        print("Pieejamie saraksti:")
+        for i, name in enumerate(lists, start=1):
+            print(f"{i}. {name}")
+    else:
+        print("Nav pieejamu sarakstu. Tiks izveidots jauns saraksts")
+    ans = input("Ievadiet numuru vai jaunu nosaukumu (Enter = default): ").strip()
+    if ans == "":
+        return "default"
+    if ans.isdigit():
+        idx = int(ans)
+        if 1 <= idx <= len(lists):
+            return lists[idx-1]
+        else:
+            print("Nederīgs numurs. Tiks izveidots jauns saraksts.")
+    return ans
+    
 
 def cmd_add(args):
     """Sintakse:
@@ -148,19 +209,81 @@ def cmd_clear(args):
     save_list([])
     print("List cleared.")
 
-def main():
-    if len(sys.argv) < 2:
-        print("Commands: add, list, total, clear")
+def cmd_lists(args):
+    active = get_active_list()
+    lists = list_all_lists()
+    if lists:
+        print("Pieejamie saraksti:")
+        for name in lists:
+            print(f"- {name}")
+        return lists
+    else:
+        print("Nav pieejamu sarakstu.")   
+
+def cmd_select(args):
+    chosen = _choose_list_interactively()
+    set_active_list(chosen)
+    print(f"✓ Aktīvais saraksts: {get_active_list()}")
+
+def cmd_export(args):
+    items = load_list()
+    if not items:
+        print("Saraksts ir tukšs. Nav ko eksportēt.")
         return
 
-    cmd = sys.argv[1].lower()
-    args = sys.argv[2:]
+    active_name = get_active_list()
+    filename = f"export_{active_name}.txt"
+    with open(filename, "w", encoding="utf-8") as f:
+        for item in items:
+            line_total = calc_line_total(item)
+            f.write(f"{item['name']} x{item['quantity']} - {item['price']:.2f} EUR/gab. = {line_total:.2f} EUR\n")
+        grand = calc_grand_total(items)
+        units = count_units(items)
+        f.write(f"\nKopā: {grand:.2f} EUR ({units} vienības, {len(items)} produkti)\n")
+    
+    print(f"✓ Saraksts eksportēts uz '{filename}'")
+
+def main():
+    if len(sys.argv) < 2:
+        print(USAGE)
+        return
+
+    selected_list = None
+    i = 1
+    if sys.argv[1] in ("--list", "-l"):
+        if len(sys.argv) < 4:
+            print("Kļūda: jānorāda saraksta nosaukums pēc --list/-l.")
+            print(USAGE)
+            return
+        selected_list = sys.argv[2]
+        i = 3  # komanda būs šeit
+    elif sys.argv[1] == "--" and len(sys.argv) >= 4 and sys.argv[2] == "list":
+        # Tolerējam arī atstarpoto formu: -- list <saraksts> <komanda>
+        selected_list = sys.argv[3]
+        i = 4
+    elif sys.argv[1].startswith("--") and len(sys.argv[1]) > 2:
+        # Īsā forma: --majas export == --list majas export
+        selected_list = sys.argv[1][2:]
+        i = 2
+    if selected_list is not None:
+        set_active_list(selected_list)
+    
+    if i >= len(sys.argv):
+        print("Kļūda: jānorāda komanda pēc saraksta nosaukuma.")
+        print(USAGE)
+        return
+    
+    cmd = sys.argv[i].lower()
+    args = sys.argv[i+1:]
 
     commands = {
         "add": cmd_add,
         "list": cmd_list,
         "total": cmd_total,
         "clear": cmd_clear,
+        "lists": cmd_lists,
+        "select": cmd_select,
+        "export": cmd_export
     }
 
     handler = commands.get(cmd)
